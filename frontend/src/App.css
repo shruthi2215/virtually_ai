@@ -1,0 +1,4 @@
+/* App specific styles (mostly structural, use framer-motion and inline logic for dynamics) */
+.App {
+  text-align: center;
+}
