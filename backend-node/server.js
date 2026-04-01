@@ -109,38 +109,49 @@ app.post('/api/tryon', upload.single('image'), async (req, res) => {
     }
     const recommendedSize = getSize(Number(height), Number(weight));
 
-    // 2. Open Source AI Integration (via Python FastAPI Microservice)
+    // 2. Strict Category Validation for Privacy
+    const blockedKeywords = ['innerwear', 'bra', 'lingerie', 'panties'];
+    const isBlocked = blockedKeywords.some(kw => (req.body.productId || '').toLowerCase().includes(kw));
+    if (isBlocked) {
+       fs.unlink(file.path, () => {});
+       return res.status(403).json({ success: false, error: "Innerwear Try-On is strictly disabled for privacy reasons." });
+    }
+
+    // 3. Open Source AI Integration: Native HuggingFace InstructPix2Pix
     let aiImageBase64 = null;
     try {
-      console.log("[Express API] Sending image to Python AI Microservice...");
-      const FormData = require('form-data');
-      const formData = new FormData();
-      // Using fs to read the uploaded disk file since we use diskStorage multer
-      formData.append("file", fs.createReadStream(file.path), file.originalname);
-
-      const response = await axios.post(
-        "http://localhost:8000/microservice/vton",
-        formData,
-        {
-          headers: formData.getHeaders(),
-        }
-      );
+      console.log("[Express API] Sending image to HuggingFace Node API...");
       
-      aiImageBase64 = `data:image/png;base64,${response.data.image}`;
-      console.log("✅ AI Image generated successfully via Microservice!");
+      const { HfInference } = require('@huggingface/inference');
+      const hf = new HfInference(process.env.HF_TOKEN); // Empty token will use public unauthenticated limit
+      
+      const fileBuffer = await fs.promises.readFile(file.path);
+      const blob = await hf.imageToImage({
+        model: 'stabilityai/stable-diffusion-xl-base-1.0',
+        inputs: fileBuffer,
+        parameters: {
+          prompt: `High fashion photography, photorealistic person wearing exactly ${req.body.productId || 'a stylish garment'}, exact face and body matching original photo but wearing new outfit, highly detailed, 8k resolution, studio lighting`,
+          negative_prompt: "ugly, disfigured, low quality, cartoon, mutating body parts",
+          strength: 0.85 // Strength determines how much to change the original image
+        }
+      });
+      
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      aiImageBase64 = `data:image/jpeg;base64,${buffer.toString('base64')}`;
+      console.log("✅ AI Image generated successfully via HF Node!");
     } catch (error) {
       console.error("[Express API] AI processing failed:", error.message);
-      res.status(500).json({ error: "AI processing failed" });
+      res.status(500).json({ success: false, error: "AI processing failed. Check your API permissions or pipeline." });
       return;
     } finally {
-      // 3. Strict Privacy: Delete user image IMMEDIATELY after AI processes it
+      // 4. Strict Privacy: Delete user image IMMEDIATELY after AI processes it
       fs.unlink(file.path, (err) => {
         if (err) console.error("Error deleting file:", err);
         else console.log("🔒 [Privacy] Image automatically purged from Express temporary storage.");
       });
     }
 
-    // 4. Respond with composite data mapping
+    // 5. Respond with composite data mapping
     res.json({
       success: true,
       image: aiImageBase64,

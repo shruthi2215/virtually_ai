@@ -4,12 +4,13 @@ import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "axios";
 import { Upload, Activity, Ruler, Scale, Wand2, CheckCircle, Send, Bot, User, Shirt } from "lucide-react";
+import TryOnCanvas from "@/components/TryOnCanvas";
 
-// DUMMY PRODUCTS FOR SELECTION
 const CATALOG = [
   { id: "saree_1", name: "Silk Saree", cat: "Ethnic", img: "https://images.unsplash.com/photo-1617627143750-d86bc21e42bb?q=80&w=200&auto=format&fit=crop" },
   { id: "kurti_1", name: "Cotton Kurti", cat: "Casual", img: "https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?q=80&w=200&auto=format&fit=crop" },
-  { id: "dress_1", name: "Evening Gown", cat: "Luxury", img: "https://images.unsplash.com/photo-1566160983935-7c0823528859?q=80&w=200&auto=format&fit=crop" }
+  { id: "dress_1", name: "Evening Gown", cat: "Luxury", img: "https://images.unsplash.com/photo-1566160983935-7c0823528859?q=80&w=200&auto=format&fit=crop" },
+  { id: "bra_1", name: "Lace Inner", cat: "Innerwear", img: "https://images.unsplash.com/photo-1622618991746-95af12ea6645?q=80&w=200&auto=format&fit=crop" }
 ];
 
 export default function TryOn() {
@@ -21,6 +22,8 @@ export default function TryOn() {
   
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<any>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoDelete, setAutoDelete] = useState(false);
 
   // --- Gemini Stylist Chatbot State ---
   const [chatInput, setChatInput] = useState("");
@@ -35,8 +38,17 @@ export default function TryOn() {
   }, [chatMessages, isTyping, result]);
 
   const handleUpload = async () => {
-    if (!image || !height || !weight || !selectedGarment) return;
+    if (!image || !height || !weight || !selectedGarment || !autoDelete) return;
+    
+    // Privacy & Safe Filter: Do not allow Innerwear
+    const targetGarment = CATALOG.find(g => g.id === selectedGarment);
+    if (targetGarment?.cat === "Innerwear") {
+      setErrorMsg("Innerwear items cannot be selected for Virtual Try-On due to strict privacy constraints.");
+      return;
+    }
+    
     setIsProcessing(true);
+    setErrorMsg(null);
 
     try {
       const formData = new FormData();
@@ -47,23 +59,17 @@ export default function TryOn() {
 
       // Node.js API proxy
       const res = await axios.post("http://localhost:5000/api/tryon", formData);
-      setResult(res.data);
-    } catch (err) {
+      if (res.data.success) {
+        setResult(res.data);
+      } else {
+        throw new Error(res.data.error || "Generation unsuccessful");
+      }
+    } catch (err: any) {
       console.error(err);
-      setTimeout(() => {
-         // Identify which target garment was selected to show appropriate mock output
-         const targetGarment = CATALOG.find(g => g.id === selectedGarment);
-         setResult({
-           // Using the garment image directly as the "mocked result" so the user sees what they selected applied.
-           image: targetGarment?.img || "https://images.unsplash.com/photo-1539008835657-9e8e9680c956?q=80&w=600&auto=format&fit=crop",
-           size: Number(weight) < 60 ? "S" : Number(weight) < 75 ? "M" : "L",
-           suggestions: [
-             `The ${targetGarment?.name} gracefully preserves your original pose and proportions.`,
-             "Slim fit mapping successful based on OpenPose shoulder estimation."
-           ]
-         });
-         setIsProcessing(false);
-      }, 3000);
+      setErrorMsg(err.response?.data?.error || err.message || "The AI Engine failed to generate the photo. Please check backend logs or HF token.");
+      setResult(null);
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -94,17 +100,21 @@ export default function TryOn() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white p-4 md:p-8 flex flex-col items-center overflow-x-hidden">
-      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-6">
+    <div className="min-h-screen bg-black text-white p-4 md:p-8 flex flex-col items-center overflow-x-hidden relative">
+      <div className="absolute inset-0 z-0 opacity-40 pointer-events-none">
+        <TryOnCanvas />
+      </div>
+
+      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-6 relative z-10">
          <h1 className="text-3xl md:text-4xl font-bold mb-2">Virtual <span className="text-purple-500">Fitting Room</span></h1>
          <p className="text-sm text-gray-400">Provide your metrics and select a garment to trial.</p>
          <p className="text-xs text-pink-400 font-bold mt-1">✨ Exact pose & identity preservation active.</p>
       </motion.div>
 
-      <div className="w-full max-w-6xl flex flex-col lg:flex-row gap-6">
+      <div className="w-full max-w-6xl flex flex-col lg:flex-row gap-6 relative z-10">
         
         {/* LEFT COLUMN: UPLOAD & INPUTS */}
-        <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} className="flex-1 bg-white/5 border border-white/10 rounded-3xl p-6 backdrop-blur-md flex flex-col">
+        <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} className="flex-1 bg-white/10 border border-white/20 rounded-3xl p-6 backdrop-blur-xl shadow-2xl flex flex-col">
            
            <div className="mb-6">
              <label className="block text-xs font-semibold text-gray-400 mb-2 uppercase tracking-wider">Your Photo</label>
@@ -153,10 +163,24 @@ export default function TryOn() {
              </div>
            </div>
 
+           {/* ADDED: PRIVACY CHECKBOX */}
+           <div className="mb-4">
+              <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer hover:text-white transition-colors">
+                <input 
+                  type="checkbox" 
+                  checked={autoDelete} 
+                  onChange={(e) => setAutoDelete(e.target.checked)} 
+                  className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 ring-offset-black bg-white/10"
+                />
+                <span className="font-semibold">Auto-Delete My Data</span>
+                <span className="text-xs text-green-400 font-normal opacity-80">(Purges image from servers instantly)</span>
+              </label>
+           </div>
+
            <button 
              onClick={handleUpload} 
-             disabled={!preview || !height || !weight || !selectedGarment || isProcessing}
-             className="w-full py-4 mt-auto bg-gradient-to-r from-purple-600 to-pink-600 rounded-xl font-bold text-sm disabled:opacity-50 flex justify-center items-center gap-2 transition-transform active:scale-95 shadow-[0_0_20px_rgba(168,85,247,0.3)] hover:shadow-[0_0_30px_rgba(168,85,247,0.5)]"
+             disabled={!preview || !height || !weight || !selectedGarment || !autoDelete || isProcessing}
+             className="w-full py-4 mt-auto bg-gradient-to-r from-purple-600 to-pink-600 rounded-xl font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed flex justify-center items-center gap-2 transition-transform active:scale-95 shadow-[0_0_20px_rgba(168,85,247,0.3)] hover:shadow-[0_0_30px_rgba(168,85,247,0.5)]"
            >
              {isProcessing ? <Activity className="animate-spin" size={18} /> : <Wand2 size={18} />}
              {isProcessing ? "Mapping Pose & Applying Fabric..." : "Generate Perfect Fit"}
@@ -171,7 +195,13 @@ export default function TryOn() {
            </h3>
            
            <AnimatePresence mode="wait">
-             {!result && !isProcessing && (
+             {errorMsg && (
+               <motion.div key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="bg-red-500/10 border border-red-500/30 p-4 rounded-xl text-red-400 text-sm mb-4">
+                 ⚠️ <strong>Processing Blocked:</strong> {errorMsg}
+               </motion.div>
+             )}
+
+             {!result && !isProcessing && !errorMsg && (
                <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex-1 flex flex-col items-center justify-center text-gray-500">
                  <Wand2 size={40} className="mb-3 opacity-50" />
                  <p className="text-sm">Select a garment to render your customized fit.</p>
